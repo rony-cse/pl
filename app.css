@@ -140,6 +140,7 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 .badge.good { color: var(--good); background: var(--good-bg); }
 .badge.warn { color: var(--warn); background: var(--warn-bg); }
 .badge.plain { color: var(--muted); background: var(--soft); }
+.badge.big { font-size: 17px; padding: 6px 11px; }
 .empty { text-align: center; color: var(--muted); font-size: 14px; padding: 22px 8px; line-height: 1.5; }
 .search { display: flex; align-items: center; gap: 8px; height: 44px; border-radius: 12px; background: var(--soft); padding: 0 12px; color: var(--muted); }
 .search input { flex: 1; border: 0; background: transparent; font-size: 15px; color: var(--ink); min-width: 0; height: 100%; }
@@ -190,6 +191,19 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 .remind .hbar > div { background: var(--amber); }
 .remind.over { background: var(--bad-bg); }
 .remind.over .hbar > div { background: var(--bad); }
+.remind.svc { cursor: pointer; }
+.remind.idle { background: var(--card); }
+.remind.idle .btn { flex: none; }
+.remind.idle .between { gap: 12px; }
+.dist { gap: 14px; }
+.dist-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.dist-two > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dist-two b { font-size: 23px; font-weight: 700; }
+.dist-two b small { font-size: 13px; font-weight: 500; color: var(--muted); }
+.tiny { font-size: 11px; }
+.forecast { background: var(--accent-soft); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.forecast .hbar { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.forecast .hbar > div { background: var(--accent); }
 
 /* ---------- nav */
 .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: var(--card); border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-around; padding: 0 6px env(safe-area-inset-bottom); height: calc(var(--nav-h) + env(safe-area-inset-bottom)); }

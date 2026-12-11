@@ -1,6 +1,6 @@
 /* Pocket Ledger service worker: opens instantly and works offline.
    Only the app's own files are cached. Your data and the server are never touched here. */
-const CACHE = 'pl-shell-v1';
+const CACHE = 'pl-shell-v2';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

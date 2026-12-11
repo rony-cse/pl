@@ -5,7 +5,7 @@
 
 if (window.top !== window.self) { document.body.textContent = ''; return; } // never run inside someone else's frame
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const API = ((window.PL_CONFIG || {}).apiUrl || '').trim();
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -74,6 +74,7 @@ const niceDate = (ds) => {
   if (String(y) !== today().slice(0, 4)) opt.year = 'numeric';
   return new Date(y, m - 1, d).toLocaleDateString('en-GB', opt);
 };
+const dayNum = (ds) => { const [y, m, d] = ds.split('-').map(Number); return Date.UTC(y, m - 1, d) / 864e5; };
 const longDate = (ds) => { const [y, m, d] = ds.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }); };
 const curSym = () => (S.data && S.data.settings.currency === 'USD' ? '$' : '৳');
 function money(n, opts = {}) {
@@ -293,6 +294,90 @@ function vehStats(vid) {
   };
 }
 
+/* km per month from odometer readings (fuel + service). Between two readings the km are spread evenly over the days. */
+function distStats(st) {
+  const byDate = new Map();
+  st.fills.concat(st.services).forEach((x) => { if (x.odo > 0 && x.date <= today()) byDate.set(x.date, Math.max(byDate.get(x.date) || 0, x.odo)); });
+  const pts = Array.from(byDate.entries()).sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([date, odo]) => ({ date, odo, t: dayNum(date) }));
+  for (let i = 1; i < pts.length; i++) pts[i].odo = Math.max(pts[i].odo, pts[i - 1].odo); // never goes backwards
+  if (pts.length < 2) return null;
+  const first = pts[0], last = pts[pts.length - 1];
+  const odoAt = (ds) => {
+    const t = dayNum(ds);
+    if (t < first.t) return null;
+    if (t >= last.t) return last.odo;
+    let i = 0;
+    while (pts[i + 1].t <= t) i++;
+    const a = pts[i], b = pts[i + 1];
+    return a.odo + ((b.odo - a.odo) * (t - a.t)) / (b.t - a.t);
+  };
+  const cur = thisMonth(), dim = daysIn(cur);
+  const monthKm = (ym) => {
+    const end = monthRange(ym)[1], prevEnd = addDays(ym + '-01', -1);
+    let a = odoAt(prevEnd);
+    const b = odoAt(end), full = a !== null && end <= last.date;
+    if (b === null) return { km: 0, full: false };
+    if (a === null) a = first.odo;
+    return { km: Math.max(0, Math.round(b - a)), full };
+  };
+  const months = [];
+  for (let i = 5; i >= 1; i--) { const m = addMonths(cur, -i); months.push(Object.assign({ ym: m }, monthKm(m))); }
+  // usual month: average of the last 3 complete months; otherwise the overall pace
+  const fullOnes = [];
+  for (let i = 1; i <= 12 && fullOnes.length < 3; i++) { const r = monthKm(addMonths(cur, -i)); if (r.full) fullOnes.push(r.km); }
+  let usual = null, usualNote = '';
+  if (fullOnes.length) { usual = Math.round(sum(fullOnes, (k) => k) / fullOnes.length); usualNote = fullOnes.length === 1 ? 'last month' : `avg of last ${fullOnes.length} months`; }
+  else if (last.t - first.t >= 10) { usual = Math.round(((last.odo - first.odo) / (last.t - first.t)) * 30.4); usualNote = 'from your readings so far'; }
+  // this month so far, up to the latest reading
+  const prevEnd = addDays(cur + '-01', -1);
+  let base = odoAt(prevEnd), startT = dayNum(prevEnd);
+  if (base === null && first.date.slice(0, 7) === cur) { base = first.odo; startT = first.t; }
+  let soFar = 0, days = 0, upTo = 0;
+  if (base !== null && last.date.slice(0, 7) === cur) { soFar = Math.max(0, Math.round(last.odo - base)); days = Math.round(last.t - startT); upTo = Number(last.date.slice(8)); }
+  const rate = days >= 5 && soFar > 0 ? soFar / days : usual ? usual / 30.4 : null;
+  const forecast = rate === null ? null : Math.round(soFar + rate * (dim - upTo));
+  // fuel still needed this month, at your average mileage and recent price
+  let moreL = null, moreCost = null;
+  if (forecast !== null && st.avg) {
+    const recent = st.fills.slice(-3);
+    const price = sum(recent, (f) => f.litres) ? sum(recent) / sum(recent, (f) => f.litres) : 0;
+    moreL = Math.max(0, (forecast - soFar) / st.avg);
+    moreCost = moreL * price;
+  }
+  return { months, usual, usualNote, soFar, days, forecast, rate, moreL, moreCost, cur, dim };
+}
+function kmBars(items, h = 120) {
+  const max = Math.max(1, ...items.map((x) => x.v + (x.p || 0)));
+  const px = (v) => (v > 0 ? Math.max(3, Math.round((v / max) * (h - 34))) : 0);
+  return `<div class="bars" style="height:${h}px">${items.map((x) => {
+    const hv = px(x.v), hp = x.p > 0 ? Math.max(2, Math.round((x.p / max) * (h - 34))) : 0;
+    const inner = hv + hp ? `<div class="stack">${hp ? `<div style="height:${hp}px;background:var(--accent);opacity:.25"></div>` : ''}<div style="height:${hv}px;background:var(--accent);${x.on ? '' : 'opacity:.55'}"></div></div>` : '<div class="bar zero" style="height:3px"></div>';
+    return `<div class="col" title="${esc(x.title)}"><span class="val num">${esc(x.lv)}</span>${inner}<span class="lab">${esc(x.l)}</span></div>`;
+  }).join('')}</div>`;
+}
+function distanceCard(st) {
+  const ds = distStats(st);
+  const head = '<div class="card-head"><h2>Distance</h2><span class="small muted">km per month</span></div>';
+  if (!ds) return `<section class="card">${head}<div class="empty">Add two fuel entries with the odometer to see how far you ride each month.</div></section>`;
+  const km = (n) => Math.round(n).toLocaleString('en-US');
+  const monthLong = new Date(Number(ds.cur.slice(0, 4)), Number(ds.cur.slice(5)) - 1, 1).toLocaleString('en-US', { month: 'long' });
+  const items = ds.months.map((m) => ({ v: m.km, l: monthName(m.ym), lv: m.km ? km(m.km) : '', on: false, title: `${monthYear(m.ym)}: ${km(m.km)} km` }));
+  const proj = ds.forecast !== null ? Math.max(0, ds.forecast - ds.soFar) : 0;
+  items.push({ v: ds.soFar, p: proj, l: monthName(ds.cur), lv: ds.forecast !== null ? '~' + km(ds.forecast) : km(ds.soFar), on: true, title: `${monthYear(ds.cur)}: ${km(ds.soFar)} km so far` + (ds.forecast !== null ? `, about ${km(ds.forecast)} by month end` : '') });
+  const pct = ds.forecast ? Math.min(100, (ds.soFar / ds.forecast) * 100) : 0;
+  const fuelTxt = ds.moreL !== null && ds.moreL >= 0.5 ? ` · about ${Math.round(ds.moreL)} L more fuel${ds.moreCost ? ` (≈ ${money(Math.round(ds.moreCost))})` : ''}` : '';
+  return `<section class="card dist">${head}
+    <div class="dist-two">
+      <div><span class="small muted">Usual month</span><b class="num">${ds.usual !== null ? '~' + km(ds.usual) : '—'} <small>km</small></b><span class="tiny muted">${esc(ds.usualNote || 'need more readings')}</span></div>
+      <div><span class="small muted">This month so far</span><b class="num">${km(ds.soFar)} <small>km</small></b><span class="tiny muted">${ds.days ? `in ${ds.days} day${ds.days === 1 ? '' : 's'}` : 'no reading yet this month'}</span></div>
+    </div>
+    ${ds.forecast !== null ? `<div class="forecast"><div class="between"><b style="font-size:13px">Forecast for ${esc(monthLong)}</b><b class="num" style="font-size:16px;color:var(--accent-ink)">≈ ${km(ds.forecast)} km</b></div>
+      <div class="hbar"><div style="width:${pct.toFixed(1)}%"></div></div>
+      <span class="small muted">At ${km(ds.rate)} km a day${fuelTxt} by ${esc(niceDate(ds.cur + '-' + pad(ds.dim)))}</span></div>` : ''}
+    ${kmBars(items)}
+  </section>`;
+}
+
 /* ================================================================ charts (plain SVG/HTML, no library) */
 function donut(groups, total) {
   const r = 15.915, segs = [];
@@ -504,12 +589,33 @@ function viewVehicle() {
         <div class="hbar"><div style="width:${(used * 100).toFixed(1)}%"></div></div><span class="small muted">Last at ${oil.odo.toLocaleString('en-US')} km · every ${v.oilKm.toLocaleString('en-US')} km · due at ${due.toLocaleString('en-US')} km</span></section>`;
     } else remind = `<section class="remind"><span class="small" style="color:var(--warn)">Log an <b>Oil change</b> service to start the oil reminder (every ${v.oilKm.toLocaleString('en-US')} km).</span></section>`;
   }
-  const fuelRows = st.fills.slice().sort((a, b) => b.odo - a.odo || byNewest(a, b)).map((f) => {
-    const m = st.mil[f.id];
-    const badge = m ? `<span class="badge ${st.avg && m.kmpl >= st.avg ? 'good' : 'warn'} num">${num1(m.kmpl)} km/L</span>` : `<span class="badge plain">${f.full ? 'first fill' : 'partial'}</span>`;
-    return `<button class="item" data-act="edit" data-kind="fuel" data-id="${esc(f.id)}"><span class="txt"><span class="t1">${esc(niceDate(f.date))} · <span class="num">${f.odo.toLocaleString('en-US')} km</span></span><span class="t2">${num1(f.litres)} L · ${money(f.amount)} · ${money(f.amount / f.litres)}/L${m ? ' · ' + m.km + ' km' : ''}${f.comment ? ' · ' + esc(f.comment) : ''}</span></span>${badge}</button>`;
+  // service due on a target date (set in the vehicle, or when you log a service)
+  let svcRemind;
+  if (v.nextService) {
+    const left = Math.round(dayNum(v.nextService) - dayNum(today()));
+    const lastSvc = st.services.filter((s) => s.date < v.nextService).sort(byNewest)[0];
+    const start = lastSvc && lastSvc.date < today() ? lastSvc.date : addDays(v.nextService, -30);
+    const span = Math.max(1, dayNum(v.nextService) - dayNum(start));
+    const used = Math.min(1, Math.max(0, (dayNum(today()) - dayNum(start)) / span));
+    const right = left < 0 ? `${-left} day${left === -1 ? '' : 's'} over` : left === 0 ? 'today' : `${left} day${left === 1 ? '' : 's'} left`;
+    svcRemind = `<section class="remind svc ${left < 0 ? 'over' : ''}" data-act="svc-date" role="button" tabindex="0"><div class="between"><b style="font-size:14px">Service ${left < 0 ? 'overdue' : 'due'}</b><b class="num" style="font-size:14px;color:${left < 0 ? 'var(--bad)' : 'var(--warn)'}">${right}</b></div>
+      <div class="hbar"><div style="width:${(used * 100).toFixed(1)}%"></div></div><span class="small muted">Target ${esc(longDate(v.nextService))}${lastSvc ? ` · last service ${esc(niceDate(lastSvc.date))} (${esc(lastSvc.type)})` : ''} · <u>change</u></span></section>`;
+  } else {
+    svcRemind = `<section class="remind idle"><div class="between"><span class="small">No service date set. Pick a target date and the app counts down to it.</span><button class="btn line sm" data-act="svc-date">Set date</button></div></section>`;
+  }
+  // one list: fuel top-ups and services together, newest (highest odometer) first
+  const log = st.fills.map((f) => ({ k: 'fuel', x: f })).concat(st.services.map((x) => ({ k: 'service', x })))
+    .sort((p, q) => q.x.odo - p.x.odo || byNewest(p.x, q.x));
+  const prevKm = {};
+  st.fills.forEach((f, i) => { if (i > 0 && f.odo > st.fills[i - 1].odo) prevKm[f.id] = f.odo - st.fills[i - 1].odo; });
+  const logRows = log.slice(0, S.ui.vlimit || 30).map(({ k, x }) => {
+    if (k === 'fuel') {
+      const m = st.mil[x.id];
+      const badge = m ? `<span class="badge big ${st.avg && m.kmpl >= st.avg ? 'good' : 'warn'} num">${num1(m.kmpl)} km/L</span>` : `<span class="badge plain">${x.full ? 'first fill' : 'partial'}</span>`;
+      return `<button class="item" data-act="edit" data-kind="fuel" data-id="${esc(x.id)}"><span class="ico" style="background:var(--accent-soft);color:var(--accent-ink)">${icon('fuel')}</span><span class="txt"><span class="t1">${esc(niceDate(x.date))} · <span class="num">${x.odo.toLocaleString('en-US')} km</span></span><span class="t2">${num1(x.litres)} L · ${prevKm[x.id] ? prevKm[x.id].toLocaleString('en-US') + ' km · ' : ''}${money(x.amount)}${x.comment ? ' · ' + esc(x.comment) : ''}</span></span>${badge}</button>`;
+    }
+    return `<button class="item" data-act="edit" data-kind="service" data-id="${esc(x.id)}"><span class="ico" style="background:color-mix(in srgb, var(--amber) 18%, transparent);color:var(--warn)">${icon('wrench')}</span><span class="txt"><span class="t1">${esc(x.type)}</span><span class="t2">${esc(niceDate(x.date))} · ${x.odo.toLocaleString('en-US')} km${x.comment ? ' · ' + esc(x.comment) : ''}</span></span><span class="amt num">${money(x.cost)}</span></button>`;
   }).join('');
-  const svcRows = st.services.slice().sort((a, b) => b.odo - a.odo || byNewest(a, b)).map((s) => `<button class="item" data-act="edit" data-kind="service" data-id="${esc(s.id)}"><span class="txt"><span class="t1">${esc(s.type)}</span><span class="t2">${esc(niceDate(s.date))} · ${s.odo.toLocaleString('en-US')} km${s.comment ? ' · ' + esc(s.comment) : ''}</span></span><span class="amt num">${money(s.cost)}</span></button>`).join('');
   return `
   <header class="top">
     <div><div class="sub">Odometer <b class="num" style="color:var(--ink)">${st.maxOdo.toLocaleString('en-US')} km</b></div><h1>${esc(v.name)}</h1></div>
@@ -525,17 +631,20 @@ function viewVehicle() {
     <div class="tile"><span>Service total</span><b class="num">${money(st.serviceTotal)}</b></div>
     <div class="tile"><span>Cost per km</span><b class="num">${st.perKm ? money(st.perKm < 100 ? Math.round(st.perKm * 10) / 10 : st.perKm) : '—'}</b></div>
   </div>
-  ${remind}
+  <section class="card">
+    <div class="card-head"><h2>Fuel &amp; service log</h2><div class="legend-inline"><span><span class="dot" style="background:var(--accent)"></span>Fuel</span><span><span class="dot" style="background:var(--amber)"></span>Service</span></div></div>
+    <div class="list">${logRows || '<div class="empty">No entries yet. Tap <b>Add fuel</b> after your next fill-up.</div>'}</div>
+    ${log.length > (S.ui.vlimit || 30) ? `<button class="btn line sm" data-act="vmore">Show more (${log.length - (S.ui.vlimit || 30)})</button>` : ''}
+  </section>
+  ${distanceCard(st)}
   <div class="grid2">
     <section class="card"><div class="card-head"><h2>Mileage per top-up</h2><span class="small muted">${st.series.length > 1 ? 'last ' + st.series.length + ' fills' : ''}</span></div>
       ${st.series.length ? lineChart(st.series, st.avg) : '<div class="empty">Add two <b>full-tank</b> fills to see mileage.</div>'}</section>
     <section class="card"><div class="card-head"><h2>Monthly cost</h2><div class="legend-inline"><span><span class="dot" style="background:var(--accent)"></span>Fuel</span><span><span class="dot" style="background:var(--amber)"></span>Service</span></div></div>
       ${stacked(months)}</section>
   </div>
-  <section class="card">
-    <div class="seg">${[['fuel', 'Fuel log'], ['service', 'Service log']].map(([k, l]) => `<button class="${S.ui.vlog === k ? 'on' : ''}" data-act="vlog" data-v="${k}">${l}</button>`).join('')}</div>
-    <div class="list">${S.ui.vlog === 'fuel' ? (fuelRows || '<div class="empty">No fuel entries yet.</div>') : (svcRows || '<div class="empty">No service entries yet.</div>')}</div>
-  </section>`;
+  ${remind}
+  ${svcRemind}`;
 }
 
 function viewSettings() {
@@ -752,6 +861,7 @@ function serviceForm(rec) {
     <div class="field"><span class="lbl">Type</span><div class="chips wrap">${types.map((t) => `<button type="button" class="chip ${t === type ? 'on' : ''}" data-act="pick-type" data-v="${esc(t)}">${esc(t)}</button>`).join('')}</div><input type="hidden" name="type" value="${esc(type)}"></div>
     <div class="field"><label for="cost">Cost (${esc(curSym())})</label><input id="cost" class="input num" name="cost" inputmode="decimal" autocomplete="off" value="${rec ? esc(rec.cost) : ''}"></div>
     <div class="field"><label for="cm">Comment <span class="opt">(optional)</span></label><input id="cm" class="input" name="comment" maxlength="300" autocomplete="off" placeholder="e.g. 10W-40, 1 L + filter" value="${rec ? esc(rec.comment) : ''}"></div>
+    <div class="field"><label for="nsd">Next service date <span class="opt">(optional)</span></label><input id="nsd" class="input" type="date" name="nsd" value="${esc(v.nextService || '')}"><span class="hint">The Bike tab counts down to this date.</span></div>
     <p class="err" id="err"></p>
     <div class="btn-row">${rec ? `<button type="button" class="btn danger" data-act="delete" data-kind="service" data-id="${esc(rec.id)}">Delete</button>` : ''}<button class="btn primary">Save</button></div>
   </form>`, rec ? null : '#odo');
@@ -791,8 +901,16 @@ function vehForm(v) {
     <div class="field"><label for="vn">Name</label><input id="vn" class="input" name="nm" maxlength="30" autocomplete="off" placeholder="e.g. My bike, Office car" value="${v ? esc(v.name) : ''}"></div>
     <div class="field"><span class="lbl">Type</span><div class="seg">${['Bike', 'Car'].map((t) => `<button type="button" class="${t === type ? 'on' : ''}" data-act="pick-vtype" data-v="${t}">${t}</button>`).join('')}</div><input type="hidden" name="type" value="${type}"></div>
     <div class="field"><label for="oil">Oil change every (km)</label><input id="oil" class="input num" name="oilKm" inputmode="numeric" value="${v ? v.oilKm : 2000}"><span class="hint">0 turns the reminder off.</span></div>
+    <div class="field"><label for="nsd">Next service date <span class="opt">(optional)</span></label><input id="nsd" class="input" type="date" name="nsd" value="${v ? esc(v.nextService || '') : ''}"><span class="hint">Empty = no service reminder.</span></div>
     ${v ? `<label class="check"><input type="checkbox" name="hide" ${v.active ? '' : 'checked'}>Hide this vehicle <span class="small muted">(sold — logs stay)</span></label>` : ''}
     <p class="err" id="err"></p><button class="btn primary">Save</button></form>`, v ? null : '#vn');
+}
+function svcDateForm(v) {
+  openSheet(`<form id="f-nsd" data-id="${esc(v.id)}" novalidate>${sheetHead('Next service · ' + v.name)}
+    <div class="field"><label for="nsd">Target date</label><input id="nsd" class="input" type="date" name="nsd" value="${esc(v.nextService || addDays(today(), 60))}"></div>
+    <div class="chips wrap">${[[30, '1 month'], [60, '2 months'], [90, '3 months'], [180, '6 months']].map(([n, l]) => `<button type="button" class="chip" data-act="nsd-quick" data-v="${n}">${l}</button>`).join('')}</div>
+    <p class="hint">From today. The Bike tab shows how many days are left.</p><p class="err" id="err"></p>
+    <div class="btn-row">${v.nextService ? '<button type="button" class="btn" data-act="nsd-clear">Turn off</button>' : ''}<button class="btn primary">Save</button></div></form>`);
 }
 function pwForm() {
   openSheet(`<form id="f-pw" novalidate>${sheetHead('Change password')}
@@ -843,8 +961,12 @@ const submitters = {
     if (!(cost >= 0) || f.cost.value.trim() === '') return formErr('Enter the cost (0 if free).');
     const bad = checkOdo(f.dataset.veh, f.dataset.id, date, odo);
     if (bad && f.dataset.warned !== String(odo)) { f.dataset.warned = String(odo); return formErr(bad + ' Tap Save again to keep it.'); }
+    const nsd = f.nsd.value;
+    if (nsd && !/^\d{4}-\d{2}-\d{2}$/.test(nsd)) return formErr('Pick a valid next service date.');
     S.ui.lastSvc = type; saveUi();
     closeSheet();
+    const veh = vehById(f.dataset.veh);
+    if (veh && (veh.nextService || '') !== nsd) change({ op: 'save', kind: 'vehicle', record: Object.assign({}, veh, { nextService: nsd }) });
     change({ op: 'save', kind: 'service', record: { id: f.dataset.id || newId(), date, vehicleId: f.dataset.veh, odo: Math.round(odo), type, cost: Math.round(cost * 100) / 100, comment: f.comment.value.trim() } }, f.dataset.id ? 'Updated' : 'Service saved');
   },
   'f-budget'(f) {
@@ -869,12 +991,22 @@ const submitters = {
     const oil = f.oilKm.value.trim() === '' ? 0 : parseNum(f.oilKm.value);
     if (!(oil >= 0)) return formErr('Oil interval must be a number.');
     const id = f.dataset.id, old = id ? vehById(id) : null;
+    if (S.data.vehicle.some((v) => v.id !== id && v.name.toLowerCase() === name.toLowerCase())) return formErr('This name is already used.');
     const active = !(f.hide && f.hide.checked);
     if (old && old.active && !active && activeVehicles().length === 1) return formErr('Keep at least one vehicle visible.');
-    const rec = { id: id || newId(), name, type: f.type.value === 'Car' ? 'Car' : 'Bike', oilKm: Math.round(oil), active, order: old ? old.order : Math.max(0, ...S.data.vehicle.map((v) => v.order)) + 1 };
+    const nsd = f.nsd.value;
+    if (nsd && !/^\d{4}-\d{2}-\d{2}$/.test(nsd)) return formErr('Pick a valid service date.');
+    const rec = { id: id || newId(), name, type: f.type.value === 'Car' ? 'Car' : 'Bike', oilKm: Math.round(oil), nextService: nsd, active, order: old ? old.order : Math.max(0, ...S.data.vehicle.map((v) => v.order)) + 1 };
     if (!id) { S.ui.veh = rec.id; saveUi(); }
     closeSheet();
     change({ op: 'save', kind: 'vehicle', record: rec }, 'Vehicle saved');
+  },
+  'f-nsd'(f) {
+    const v = vehById(f.dataset.id), nsd = f.nsd.value;
+    if (!v) return closeSheet();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(nsd)) return formErr('Pick a date.');
+    closeSheet();
+    change({ op: 'save', kind: 'vehicle', record: Object.assign({}, v, { nextService: nsd }) }, 'Service date saved');
   },
   async 'f-pw'(f) {
     if (!f.old.value) return formErr('Enter your current password.');
@@ -913,8 +1045,8 @@ const actions = {
   period: (el) => { S.ui.period = el.dataset.v; S.ui.cat = ''; S.ui.limit = 60; saveUi(); render(); },
   catf: (el) => { S.ui.cat = el.dataset.v; S.ui.limit = 60; render(); },
   more: () => { S.ui.limit += 100; render(); },
-  veh: (el) => { S.ui.veh = el.dataset.v; saveUi(); render(); },
-  vlog: (el) => { S.ui.vlog = el.dataset.v; saveUi(); render(); },
+  veh: (el) => { S.ui.veh = el.dataset.v; S.ui.vlimit = 30; saveUi(); render(); },
+  vmore: () => { S.ui.vlimit = (S.ui.vlimit || 30) + 50; render(); },
   'add-expense': () => expenseForm(),
   'add-fuel': () => fuelForm(),
   'add-service': () => serviceForm(),
@@ -943,6 +1075,9 @@ const actions = {
   'cat-new': () => catForm(null),
   'veh-edit': (el) => vehForm(vehById(el.dataset.id)),
   'veh-new': () => vehForm(null),
+  'svc-date': () => { const v = currentVeh(); if (v) svcDateForm(v); },
+  'nsd-quick': (el) => { el.closest('form').nsd.value = addDays(today(), Number(el.dataset.v)); },
+  'nsd-clear': (el) => { const v = vehById(el.closest('form').dataset.id); closeSheet(); if (v) change({ op: 'save', kind: 'vehicle', record: Object.assign({}, v, { nextService: '' }) }, 'Service reminder off'); },
   pw: () => pwForm(),
   export: () => exportCsv(),
   sync: () => { syncNow({ pull: true }); render(); },
@@ -1047,7 +1182,7 @@ async function boot() {
   applyLook();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   if (!API) {
-    $('#app').innerHTML = `<div class="auth"><div class="brand"><div class="logo">${icon('wallet')}</div><h1>Pocket Ledger</h1></div><div class="card"><p>Almost ready: put your Apps Script web app URL into <b>config.js</b> (see README step 4).</p></div></div>`;
+    $('#app').innerHTML = `<div class="auth"><div class="brand"><div class="logo">${icon('wallet')}</div><h1>Pocket Ledger</h1></div><div class="card"><p>Almost ready: put your Apps Script web app URL into <b>config.js</b> (see SETUP.md step 4).</p></div></div>`;
     return;
   }
   S.queue = readJSON(localStorage, K.queue, []);
@@ -1068,7 +1203,7 @@ async function boot() {
   }
   clearToken();
   authScreen();
-  try { const st = await api('status'); if (!st.ready && !S.auth) formErr('Not set up yet: run initialSetup in Apps Script (README step 2).'); }
+  try { const st = await api('status'); if (!st.ready && !S.auth) formErr('Not set up yet: run initialSetup in Apps Script (SETUP.md step 2).'); }
   catch (e) { if (!S.auth) formErr(e.message); }
 }
 boot();
