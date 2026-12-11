@@ -4,6 +4,21 @@ A small web app I use to keep track of my monthly spending and my motorbike's fu
 
 It runs in the browser and can be added to the phone's home screen, so it opens like a normal app.
 
+<table>
+  <tr>
+    <th>Monthly overview</th>
+    <th>Bike</th>
+    <th>Bike charts and reminders</th>
+  </tr>
+  <tr>
+    <td valign="top"><img src="screenshots/home.png" width="260" alt="Home screen with the month's total, budget, category breakdown and recent entries"></td>
+    <td valign="top"><img src="screenshots/bike.png" width="260" alt="Bike screen with mileage, fuel and service totals and the fuel and service log"></td>
+    <td valign="top"><img src="screenshots/bike-charts.png" width="260" alt="Distance forecast, mileage per top-up, monthly bike cost and service reminders"></td>
+  </tr>
+</table>
+
+<sub>Screenshots use sample data.</sub>
+
 ## What it does
 
 ### Daily spending

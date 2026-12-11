@@ -5,7 +5,7 @@
 
 if (window.top !== window.self) { document.body.textContent = ''; return; } // never run inside someone else's frame
 
-const VERSION = '1.1.0';
+const VERSION = '1.1.2';
 const API = ((window.PL_CONFIG || {}).apiUrl || '').trim();
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -54,7 +54,7 @@ const ICON = {
 const ICON_CHOICES = ['food', 'transport', 'bills', 'shopping', 'health', 'family', 'mobile', 'others', 'home', 'education', 'fun', 'gift', 'travel', 'coffee', 'pet', 'work'];
 const COLORS = ['#F97316', '#10B981', '#8B5CF6', '#EC4899', '#EF4444', '#0EA5E9', '#6366F1', '#94A3B8', '#F59E0B', '#14B8A6', '#84CC16', '#A855F7'];
 const ACCENTS = [['#4F46E5', 'Indigo'], ['#0F766E', 'Teal'], ['#0369A1', 'Blue'], ['#C2410C', 'Orange'], ['#BE185D', 'Pink'], ['#15803D', 'Green']];
-const VEH_COLORS = ['#0EA5E9', '#14B8A6', '#A855F7', '#F59E0B'];
+const VEH_COLORS = ['#0D9488', '#A855F7', '#F59E0B', '#0EA5E9'];
 const SERVICE_TYPES = ['Oil change', 'Chain', 'Tyre', 'Brake', 'Full service', 'Battery', 'Wash', 'Other'];
 const icon = (name, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[name] || ICON.others}"/></svg>`;
 
@@ -398,31 +398,47 @@ function bars(items, h = 110, showVals = false) {
     return `<div class="col">${showVals ? `<span class="val num">${x.v > 0 ? short(x.v) : ''}</span>` : ''}<div class="bar ${x.v > 0 ? (x.on ? '' : 'dim') : 'zero'}" style="height:${px}px" title="${esc(x.title || '')}"></div><span class="lab">${esc(x.l)}</span></div>`;
   }).join('')}</div>`;
 }
-function stacked(items, h = 130) {
-  const max = Math.max(1, ...items.map((x) => x.a + x.b));
+const barVal = (n) => (n >= 10000 ? short(n) : Math.round(n).toLocaleString('en-US'));
+function stacked(items, h = 140) {
+  const max = Math.max(1, ...items.map((x) => x.a + x.b)), room = h - 20;
   return `<div class="bars" style="height:${h}px">${items.map((x) => {
-    const ha = x.a > 0 ? Math.max(3, Math.round((x.a / max) * (h - 20))) : 0;
-    const hb = x.b > 0 ? Math.max(3, Math.round((x.b / max) * (h - 20))) : 0;
-    const inner = ha + hb ? `<div class="stack"><div style="height:${hb}px;background:var(--amber)"></div><div style="height:${ha}px;background:var(--accent)"></div></div>` : '<div class="bar zero" style="height:3px"></div>';
+    // each part is at least 16px tall so its number fits inside
+    let ha = x.a > 0 ? Math.max(16, Math.round((x.a / max) * room)) : 0;
+    const hb = x.b > 0 ? Math.max(16, Math.round((x.b / max) * room)) : 0;
+    if (ha + hb > room && ha) ha = Math.max(16, room - hb);
+    const inner = ha + hb ? `<div class="stack">${hb ? `<div class="seg-v svc num" style="height:${hb}px">${esc(barVal(x.b))}</div>` : ''}${ha ? `<div class="seg-v fuel num" style="height:${ha}px">${esc(barVal(x.a))}</div>` : ''}</div>` : '<div class="bar zero" style="height:3px"></div>';
     return `<div class="col" title="${esc(x.l)}: fuel ${esc(money(x.a))}, service ${esc(money(x.b))}">${inner}<span class="lab">${esc(x.l)}</span></div>`;
   }).join('')}</div>`;
 }
 function lineChart(series, avg) {
-  const W = 320, H = 130, padX = 12, top = 14, bottom = 22;
+  const W = 320, H = 140, padX = 12, top = 20, bottom = 30;
   const vals = series.map((p) => p.v);
   let lo = Math.min(...vals, avg || Infinity), hi = Math.max(...vals, avg || -Infinity);
   if (hi - lo < 4) { const m = (hi + lo) / 2; lo = m - 2; hi = m + 2; }
   lo -= (hi - lo) * 0.1; hi += (hi - lo) * 0.1;
-  const x = (i) => series.length === 1 ? W / 2 : padX + (i * (W - padX * 2)) / (series.length - 1);
+  const padR = avg ? 50 : padX; // room on the right for the "avg" label, so no point can sit on it
+  const x = (i) => series.length === 1 ? (W - padR + padX) / 2 : padX + (i * (W - padX - padR)) / (series.length - 1);
   const y = (v) => top + (1 - (v - lo) / (hi - lo)) * (H - top - bottom);
   const pts = series.map((p, i) => `${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
-  const ay = avg ? y(avg).toFixed(1) : null;
+  const ay = avg ? Number(y(avg).toFixed(1)) : null;
+  const halo = 'stroke="var(--card)" stroke-width="3" stroke-linejoin="round" paint-order="stroke"';
   return `<svg class="line-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Mileage per top-up">
-    ${ay ? `<line x1="0" x2="${W}" y1="${ay}" y2="${ay}" stroke="var(--muted)" stroke-width="1" stroke-dasharray="4 4" opacity=".7"/><text x="${W}" y="${ay - 5}" text-anchor="end" font-size="10" fill="var(--muted)">avg ${num1(avg)}</text>` : ''}
+    ${ay ? `<line x1="0" x2="${W - padR + 6}" y1="${ay}" y2="${ay}" stroke="var(--muted)" stroke-width="1" stroke-dasharray="4 4" opacity=".7"/>` : ''}
     <polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
     ${series.map((p, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="3.6" fill="var(--card)" stroke="var(--accent)" stroke-width="2"><title>${esc(niceDate(p.date))}: ${num1(p.v)} km/L</title></circle>`).join('')}
+    ${series.map((p, i) => {
+      // number on the side away from the line: below a dip, above a peak
+      const px = x(i), py = y(p.v), lastOne = i === series.length - 1;
+      const nb = [series[i - 1], series[i + 1]].filter(Boolean).map((q) => y(q.v));
+      let below = nb.length ? py > sum(nb, (n) => n) / nb.length : false;
+      const ty = (b) => (b ? py + 15 : py - 8);
+      if (!below && ty(false) < 8) below = true;
+      const anchor = series.length > 1 && i === 0 && px < 14 ? 'start' : 'middle';
+      return `<text class="pt-l num" x="${px.toFixed(1)}" y="${ty(below).toFixed(1)}" text-anchor="${anchor}" font-size="8.5" font-weight="400" fill="${lastOne ? 'var(--accent-ink)' : 'var(--ink)'}" ${halo}>${num1(p.v)}</text>`;
+    }).join('')}
+    ${ay !== null ? `<text class="num" x="${W}" y="${ay + 3.5}" text-anchor="end" font-size="9.5" font-weight="600" fill="var(--muted)">avg ${num1(avg)}</text>` : ''}
     <text x="${padX}" y="${H - 4}" font-size="10" fill="var(--muted)">${esc(niceDate(series[0].date))}</text>
-    <text x="${W - padX}" y="${H - 4}" font-size="10" fill="var(--muted)" text-anchor="end">${esc(niceDate(series[series.length - 1].date))}</text>
+    <text x="${(series.length === 1 ? W - padX : x(series.length - 1) + 8).toFixed(1)}" y="${H - 4}" font-size="10" fill="var(--muted)" text-anchor="end">${esc(niceDate(series[series.length - 1].date))}</text>
   </svg>`;
 }
 
